@@ -1,0 +1,597 @@
+// Martly — multi-vendor, multi-module delivery platform
+// SQLite is used for local development. To use PostgreSQL/MySQL in production,
+// change the provider below and DATABASE_URL in .env, then run `npx prisma db push`.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Every account (customer, vendor owner, delivery man, admin) is a User.
+/// Vendor capability = owns a Store. Driver capability = has a DeliveryMan profile.
+model User {
+  id              Int       @id @default(autoincrement())
+  name            String
+  email           String?   @unique
+  phone           String?   @unique
+  password        String
+  role            String    @default("customer") // customer | admin
+  avatar          String?
+  status          String    @default("active") // active | blocked
+  walletBalance   Float     @default(0)
+  loyaltyPoints   Int       @default(0)
+  referralCode    String    @unique
+  referredById    Int?
+  referredBy      User?     @relation("Referral", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals       User[]    @relation("Referral")
+  referralRewarded Boolean  @default(false)
+  resetOtp        String?
+  resetOtpExpires DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  store              Store?
+  deliveryMan        DeliveryMan?
+  addresses          Address[]
+  orders             Order[]
+  reviews            Review[]
+  wishlist           Wishlist[]
+  walletTransactions WalletTransaction[]
+  loyaltyTransactions LoyaltyTransaction[]
+  notifications      Notification[]
+  payments           Payment[]
+  refunds            Refund[]
+  withdrawals        WithdrawRequest[]
+  messages           Message[]
+  conversationsA     Conversation[] @relation("ConversationA")
+  conversationsB     Conversation[] @relation("ConversationB")
+}
+
+model Module {
+  id          Int      @id @default(autoincrement())
+  name        String
+  slug        String   @unique
+  type        String // grocery | food | pharmacy | ecommerce | parcel
+  description String?
+  icon        String?
+  thumbnail   String?
+  color       String   @default("#059669")
+  status      Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  stores     Store[]
+  categories Category[]
+  items      Item[]
+  banners    Banner[]
+  orders     Order[]
+  coupons    Coupon[]
+  campaigns  Campaign[]
+}
+
+model Zone {
+  id                Int      @id @default(autoincrement())
+  name              String
+  polygon           String // JSON: [[lat, lng], ...]
+  status            Boolean  @default(true)
+  minDeliveryCharge Float    @default(2)
+  perKmCharge       Float    @default(0.8)
+  maxDeliveryCharge Float?
+  surgePercent      Float    @default(0) // increased delivery fee (bad weather, rush hour)
+  surgeMessage      String?
+  cod               Boolean  @default(true)
+  digitalPayment    Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  stores      Store[]
+  deliveryMen DeliveryMan[]
+  orders      Order[]
+  addresses   Address[]
+  banners     Banner[]
+}
+
+model Category {
+  id        Int        @id @default(autoincrement())
+  moduleId  Int
+  module    Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  parentId  Int?
+  parent    Category?  @relation("SubCategories", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Category[] @relation("SubCategories")
+  name      String
+  slug      String
+  image     String?
+  status    Boolean    @default(true)
+  priority  Int        @default(0)
+  createdAt DateTime   @default(now())
+
+  items Item[]
+}
+
+model Store {
+  id              Int      @id @default(autoincrement())
+  ownerId         Int      @unique
+  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  moduleId        Int
+  module          Module   @relation(fields: [moduleId], references: [id])
+  zoneId          Int
+  zone            Zone     @relation(fields: [zoneId], references: [id])
+  name            String
+  slug            String   @unique
+  tagline         String?
+  description     String?
+  logo            String?
+  cover           String?
+  phone           String?
+  email           String?
+  address         String
+  lat             Float
+  lng             Float
+  minDeliveryTime Int      @default(20)
+  maxDeliveryTime Int      @default(40)
+  minimumOrder    Float    @default(0)
+  commissionRate  Float? // overrides the platform default when set
+  status          String   @default("pending") // pending | approved | rejected | suspended
+  isOpen          Boolean  @default(true) // manual open/close toggle
+  opensAt         String   @default("08:00")
+  closesAt        String   @default("22:00")
+  featured        Boolean  @default(false)
+  freeDelivery    Boolean  @default(false)
+  delivery        Boolean  @default(true)
+  takeaway        Boolean  @default(true)
+  scheduleOrder   Boolean  @default(true)
+  veg             Boolean  @default(true)
+  nonVeg          Boolean  @default(true)
+  cuisine         String? // e.g. "Italian, Pizza" (food)
+  rating          Float    @default(0)
+  ratingCount     Int      @default(0)
+  orderCount      Int      @default(0)
+  walletBalance   Float    @default(0) // withdrawable earnings
+  cashInHand      Float    @default(0) // cash collected on takeaway COD orders (owed to admin)
+  totalEarning    Float    @default(0)
+  bankInfo        String? // JSON
+  rejectReason    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  items       Item[]
+  orders      Order[]
+  reviews     Review[]
+  coupons     Coupon[]
+  wishlist    Wishlist[]
+  withdrawals WithdrawRequest[]
+}
+
+model Item {
+  id                   Int      @id @default(autoincrement())
+  storeId              Int
+  store                Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  moduleId             Int
+  module               Module   @relation(fields: [moduleId], references: [id])
+  categoryId           Int?
+  category             Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  name                 String
+  description          String?
+  image                String?
+  images               String   @default("[]") // JSON string[]
+  price                Float
+  discount             Float    @default(0)
+  discountType         String   @default("percent") // percent | amount
+  unit                 String?
+  stock                Int? // null = unlimited
+  maxOrderQty          Int?
+  veg                  Boolean  @default(false)
+  brand                String?
+  requiresPrescription Boolean  @default(false)
+  variations           String   @default("[]") // JSON [{name, type: single|multi, required, options:[{label, price}]}]
+  addons               String   @default("[]") // JSON [{name, price}]
+  availableFrom        String?
+  availableTo          String?
+  status               Boolean  @default(true)
+  isRecommended        Boolean  @default(false)
+  rating               Float    @default(0)
+  ratingCount          Int      @default(0)
+  orderCount           Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  campaignItems CampaignItem[]
+  reviews       Review[]
+  wishlist      Wishlist[]
+  orderItems    OrderItem[]
+}
+
+model Campaign {
+  id          Int      @id @default(autoincrement())
+  moduleId    Int
+  module      Module   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  image       String?
+  discount    Float // percent off for every item in the campaign
+  startAt     DateTime
+  endAt       DateTime
+  status      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  items CampaignItem[]
+}
+
+model CampaignItem {
+  id         Int      @id @default(autoincrement())
+  campaignId Int
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  itemId     Int
+  item       Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  stock      Int? // optional campaign stock
+  sold       Int      @default(0)
+
+  @@unique([campaignId, itemId])
+}
+
+model Banner {
+  id        Int      @id @default(autoincrement())
+  moduleId  Int?
+  module    Module?  @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  zoneId    Int?
+  zone      Zone?    @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  title     String
+  image     String
+  type      String   @default("default") // default | store | item | category | url
+  targetId  Int?
+  url       String?
+  featured  Boolean  @default(false) // shown on the landing page (all modules)
+  status    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+model Coupon {
+  id             Int      @id @default(autoincrement())
+  code           String   @unique
+  title          String
+  description    String?
+  moduleId       Int?
+  module         Module?  @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  storeId        Int?
+  store          Store?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  type           String // percent | amount | free_delivery
+  discount       Float    @default(0)
+  maxDiscount    Float?
+  minPurchase    Float    @default(0)
+  limitPerUser   Int      @default(1)
+  totalLimit     Int?
+  usedCount      Int      @default(0)
+  firstOrderOnly Boolean  @default(false)
+  startAt        DateTime
+  expireAt       DateTime
+  status         Boolean  @default(true)
+  createdBy      String   @default("admin") // admin | vendor
+  createdAt      DateTime @default(now())
+}
+
+model Address {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label        String   @default("Home")
+  contactName  String
+  contactPhone String
+  address      String
+  details      String? // apartment, floor, instructions
+  lat          Float
+  lng          Float
+  zoneId       Int?
+  zone         Zone?    @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+}
+
+model Order {
+  id                      Int       @id @default(autoincrement())
+  code                    String    @unique
+  userId                  Int
+  user                    User      @relation(fields: [userId], references: [id])
+  storeId                 Int?
+  store                   Store?    @relation(fields: [storeId], references: [id])
+  moduleId                Int
+  module                  Module    @relation(fields: [moduleId], references: [id])
+  zoneId                  Int?
+  zone                    Zone?     @relation(fields: [zoneId], references: [id])
+  deliveryManId           Int?
+  deliveryMan             DeliveryMan? @relation(fields: [deliveryManId], references: [id])
+  orderType               String // delivery | takeaway | parcel
+  status                  String    @default("pending") // awaiting_payment | pending | confirmed | processing | handover | picked_up | delivered | canceled | failed | refund_requested | refunded
+  paymentMethod           String // cod | wallet | digital
+  paymentStatus           String    @default("unpaid") // unpaid | paid | refunded
+  subtotal                Float     @default(0)
+  itemDiscount            Float     @default(0)
+  couponCode              String?
+  couponDiscount          Float     @default(0)
+  couponFundedBy          String? // admin | store
+  tax                     Float     @default(0)
+  deliveryFee             Float     @default(0)
+  serviceFee              Float     @default(0)
+  tip                     Float     @default(0)
+  total                   Float     @default(0)
+  distanceKm              Float     @default(0)
+  deliveryAddress         String? // JSON snapshot
+  note                    String?
+  scheduledAt             DateTime?
+  otp                     String
+  prescription            String?
+  processingTime          Int? // minutes
+  parcelCategoryId        Int?
+  parcelCategory          ParcelCategory? @relation(fields: [parcelCategoryId], references: [id])
+  senderInfo              String? // JSON {name, phone, address, details, lat, lng}
+  receiverInfo            String? // JSON
+  chargePayer             String? // sender | receiver
+  adminCommission         Float     @default(0)
+  adminDeliveryCommission Float     @default(0)
+  storeEarning            Float     @default(0)
+  driverEarning           Float     @default(0)
+  cancelReason            String?
+  canceledBy              String?
+  confirmedAt             DateTime?
+  processingAt            DateTime?
+  handoverAt              DateTime?
+  dmAcceptedAt            DateTime?
+  pickedUpAt              DateTime?
+  deliveredAt             DateTime?
+  canceledAt              DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  items    OrderItem[]
+  logs     OrderLog[]
+  reviews  Review[]
+  payments Payment[]
+  refund   Refund?
+
+  @@index([status])
+  @@index([storeId, status])
+  @@index([deliveryManId, status])
+  @@index([userId])
+}
+
+model OrderItem {
+  id        Int     @id @default(autoincrement())
+  orderId   Int
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  itemId    Int?
+  item      Item?   @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  name      String
+  image     String?
+  price     Float // unit price incl. variations & add-ons, before discount
+  discount  Float   @default(0) // per-unit discount
+  quantity  Int
+  variation String  @default("[]") // JSON [{name, option, price}]
+  addons    String  @default("[]") // JSON [{name, price}]
+  total     Float
+}
+
+model OrderLog {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    String
+  note      String?
+  actor     String? // customer | store | driver | admin | system
+  createdAt DateTime @default(now())
+}
+
+model DeliveryMan {
+  id                Int       @id @default(autoincrement())
+  userId            Int       @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zoneId            Int
+  zone              Zone      @relation(fields: [zoneId], references: [id])
+  vehicleType       String    @default("bike") // bicycle | bike | scooter | car
+  vehicleNumber     String?
+  identityType      String? // passport | driving_license | national_id
+  identityNumber    String?
+  identityImage     String?
+  status            String    @default("pending") // pending | approved | rejected | suspended
+  isOnline          Boolean   @default(false)
+  lat               Float?
+  lng               Float?
+  locationUpdatedAt DateTime?
+  rating            Float     @default(0)
+  ratingCount       Int       @default(0)
+  orderCount        Int       @default(0)
+  walletBalance     Float     @default(0) // withdrawable earnings
+  cashInHand        Float     @default(0) // COD cash collected (owed to admin)
+  totalEarning      Float     @default(0)
+  bankInfo          String?
+  rejectReason      String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  orders      Order[]
+  reviews     Review[]
+  withdrawals WithdrawRequest[]
+  cashCollections CashCollection[]
+}
+
+model ParcelCategory {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?
+  image       String?
+  perKmCharge Float? // overrides the global parcel per-km charge
+  minCharge   Float?
+  status      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  orders Order[]
+}
+
+model Review {
+  id            Int          @id @default(autoincrement())
+  userId        Int
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId       Int
+  order         Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  storeId       Int?
+  store         Store?       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  itemId        Int?
+  item          Item?        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  deliveryManId Int?
+  deliveryMan   DeliveryMan? @relation(fields: [deliveryManId], references: [id], onDelete: Cascade)
+  rating        Int
+  comment       String?
+  reply         String?
+  createdAt     DateTime     @default(now())
+}
+
+model Wishlist {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId    Int?
+  item      Item?    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  storeId   Int?
+  store     Store?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model WalletTransaction {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // add_fund | order_payment | order_refund | loyalty_convert | referral_bonus | admin_credit | admin_debit
+  amount    Float // positive = credit, negative = debit
+  balance   Float // balance after the transaction
+  reference String?
+  note      String?
+  createdAt DateTime @default(now())
+}
+
+model LoyaltyTransaction {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // earned | converted
+  points    Int
+  reference String?
+  createdAt DateTime @default(now())
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  type      String   @default("general") // order | promo | general | chat | system
+  data      String? // JSON
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead])
+}
+
+model Broadcast {
+  id         Int      @id @default(autoincrement())
+  title      String
+  body       String
+  target     String // customers | vendors | drivers | all
+  zoneId     Int?
+  recipients Int      @default(0)
+  createdAt  DateTime @default(now())
+}
+
+model Payment {
+  id         Int      @id @default(autoincrement())
+  ref        String   @unique
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId    Int?
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  purpose    String // order | wallet_topup
+  amount     Float
+  gateway    String // sandbox | stripe
+  status     String   @default("pending") // pending | success | failed | canceled
+  externalId String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Refund {
+  id        Int      @id @default(autoincrement())
+  orderId   Int      @unique
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason    String
+  note      String?
+  image     String?
+  amount    Float
+  status    String   @default("pending") // pending | approved | rejected
+  adminNote String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WithdrawRequest {
+  id            Int          @id @default(autoincrement())
+  userId        Int
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type          String // store | driver
+  storeId       Int?
+  store         Store?       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  deliveryManId Int?
+  deliveryMan   DeliveryMan? @relation(fields: [deliveryManId], references: [id], onDelete: Cascade)
+  amount        Float
+  method        String // JSON {bankName, accountName, accountNumber}
+  status        String       @default("pending") // pending | approved | rejected
+  adminNote     String?
+  processedAt   DateTime?
+  createdAt     DateTime     @default(now())
+}
+
+model CashCollection {
+  id            Int         @id @default(autoincrement())
+  deliveryManId Int
+  deliveryMan   DeliveryMan @relation(fields: [deliveryManId], references: [id], onDelete: Cascade)
+  amount        Float
+  method        String      @default("cash")
+  reference     String?
+  createdAt     DateTime    @default(now())
+}
+
+model Conversation {
+  id            Int       @id @default(autoincrement())
+  userAId       Int
+  userA         User      @relation("ConversationA", fields: [userAId], references: [id], onDelete: Cascade)
+  userBId       Int
+  userB         User      @relation("ConversationB", fields: [userBId], references: [id], onDelete: Cascade)
+  lastMessage   String?
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+
+  messages Message[]
+
+  @@unique([userAId, userBId])
+}
+
+model Message {
+  id             Int          @id @default(autoincrement())
+  conversationId Int
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       Int
+  sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  body           String?
+  image          String?
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Setting {
+  key   String @id
+  value String // JSON encoded
+}

@@ -1,0 +1,23 @@
+{
+  "name": "martly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Martly - multi-vendor, multi-module delivery platform (grocery, food, pharmacy, shop, parcel)",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "setup": "node scripts/init-env.cjs && npm install && npm run db:setup",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "db:setup": "npm run db:setup -w server",
+    "db:reset": "npm run db:reset -w server",
+    "db:seed": "npm run db:seed -w server",
+    "build": "npm run build -w web",
+    "start": "npm run start -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

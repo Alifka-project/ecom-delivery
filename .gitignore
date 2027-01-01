@@ -1,0 +1,17 @@
+node_modules
+node_modules/
+node_modules.nosync/
+dist/
+.env
+*.log
+.DS_Store
+server/prisma/*.db
+server/prisma/*.db-journal
+server/prisma/data.nosync/
+# Uploaded files (the server creates the folder; set UPLOAD_DIR to move it)
+server/uploads/
+server/uploads.nosync/
+web/android/
+web/ios/
+# Originals of files macOS offloaded to iCloud (kept so they can be recovered once iCloud syncs again)
+.icloud-offloaded/
